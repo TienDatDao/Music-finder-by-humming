@@ -1,71 +1,75 @@
-from pathlib import Path
-import librosa # type: ignore
-import librosa.display # type: ignore
-import matplotlib.pyplot as plt # type: ignore
-import numpy as np
-
-track_id = "5yJaXWIErrrsjQ3J0eR5aK"
-current_dir = Path(__file__).resolve().parent
-
-audio_path = (
-    current_dir / "processed" / "chunks" / track_id / "chunk_6.wav"
-)
-
-# Nếu chưa cắt chunk, bạn có thể trỏ về file raw gốc:
-if not audio_path.exists():
-    audio_path = current_dir / "raw" / "songs" / f"{track_id}.wav"
-
-if not audio_path.exists():
-    raise FileNotFoundError(f"❌ Không tìm thấy file âm thanh tại: {audio_path}")
-
-print(f"📂 Đang phân tích file: {audio_path.name}")
-
-y, sr = librosa.load(audio_path, sr=22050, mono=True)
+import os
+import math
+import librosa
+import soundfile as sf
 
 
-print("⏳ Đang tính toán đường cao độ (pYIN)...")
-f0, voiced_flag, voiced_probs = librosa.pyin(
-    y, fmin=librosa.note_to_hz("C2"), fmax=librosa.note_to_hz("C7"), sr=sr
-)
+def split_audio(audio_path: str, output_base_dir: str, chunk_duration: int = 10):
+    """
+    Splits an audio file into fixed-length segments and saves them into
+    a directory named after the audio file (without extension).
+    """
+    if not os.path.exists(audio_path):
+        raise FileNotFoundError(f"Audio file not found: {audio_path}")
 
-times = librosa.times_like(f0, sr=sr)
-valid_f0 = f0[~np.isnan(f0)]
+    base_name = os.path.splitext(os.path.basename(audio_path))[0]
+    output_dir = os.path.join(output_base_dir, base_name)
+    os.makedirs(output_dir, exist_ok=True)
 
-if len(valid_f0) > 0:
-    mean_f0 = np.mean(valid_f0)
-    median_f0 = np.median(valid_f0)
-    # Đổi tần số trung bình sang tên nốt nhạc gần nhất
-    closest_note = librosa.hz_to_note(median_f0)
+    y, sr = librosa.load(audio_path, sr=None, mono=False)
 
-    print("\n" + "=" * 45)
-    print("📊 KẾT QUẢ PHÂN TÍCH CAO ĐỘ:")
-    print(f"  - Tần số trung bình (Mean F0):    {mean_f0:.2f} Hz")
-    print(
-        f"  - Tần số trung vị (Median F0):   {median_f0:.2f} Hz (~ Nốt {closest_note})"
-    )
-    print(f"  - Tần số cao nhất (Max F0):       {np.max(valid_f0):.2f} Hz")
-    print(f"  - Tần số thấp nhất (Min F0):      {np.min(valid_f0):.2f} Hz")
-    print(
-        f"  - Tỷ lệ đoạn có âm thanh (Voiced): {np.sum(voiced_flag)/len(voiced_flag)*100:.1f}%"
-    )
-    print("=" * 45 + "\n")
-else:
-    print("⚠️ Không phát hiện cao độ rõ ràng trong đoạn âm thanh này.")
+    samples_per_chunk = chunk_duration * sr
+    
+    total_samples = y.shape[-1]
+    num_chunks = math.ceil(total_samples / samples_per_chunk)
 
-plt.figure(figsize=(12, 6))
+    for i in range(num_chunks):
+        start_sample = i * samples_per_chunk
+        end_sample = min((i + 1) * samples_per_chunk, total_samples)
 
-D = librosa.amplitude_to_db(np.abs(librosa.stft(y)), ref=np.max)
-librosa.display.specshow(
-    D, x_axis="time", y_axis="log", sr=sr, cmap="coolwarm", alpha=0.7
-)
+        chunk_data = y[..., start_sample:end_sample]
 
-# Vẽ đè đường cao độ F0 màu xanh lá
-plt.plot(times, f0, label="Đường cao độ (F0 Contour)", color="lime", linewidth=2)
+        chunk_filename = f"chunk_{i + 1:02d}.wav"
+        output_file_path = os.path.join(output_dir, chunk_filename)
 
-plt.title(f"Phân tích Pitch Contour (F0) - {audio_path.name}", fontsize=14)
-plt.xlabel("Thời gian (giây)")
-plt.ylabel("Tần số (Hz)")
-plt.legend(loc="upper right")
-plt.tight_layout()
+        if chunk_data.ndim > 1:
+            data_to_write = chunk_data.T
+        else:
+            data_to_write = chunk_data
 
-plt.show()
+        sf.write(output_file_path, data_to_write, sr)
+        print(f"Saved: {output_file_path}")
+
+
+def main():
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+
+    songs_dir = os.path.normpath(os.path.join(script_dir, "..", "data", "raw", "songs"))
+    chunks_dir = os.path.normpath(os.path.join(script_dir, "..", "data", "raw", "chunks"))
+    
+    # Supported audio extensions
+    supported_extensions = (".wav", ".mp3", ".flac", ".ogg", ".m4a")
+
+    audio_files = [
+        os.path.join(songs_dir, f)
+        for f in os.listdir(songs_dir)
+        if f.lower().endswith(supported_extensions)
+    ]
+    # Find all audio files in the songs directory
+    if not audio_files:
+        print(f"No audio files found in: {songs_dir}")
+        return
+
+    print(f"Found {len(audio_files)} audio file(s) to process.\n")
+
+    for index, audio_path in enumerate(audio_files, start=1):
+        filename = os.path.basename(audio_path)
+        print(f"[{index}/{len(audio_files)}] Processing: {filename}")
+        
+        try:
+            split_audio(audio_path, output_base_dir=chunks_dir, chunk_duration=10)
+        except Exception as e:
+            print(f"Error processing {filename}: {e}")
+
+if __name__ == "__main__":
+    main()
