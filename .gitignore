@@ -21,4 +21,6 @@ data/raw/songs/*
 data/raw/chunks/*
 !data/raw/chunks/.gitkeep
 data/processed/songs/
+data/augmented/
+data/augmentation_runs/
 
