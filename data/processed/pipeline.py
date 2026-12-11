@@ -6,13 +6,15 @@ import os
 import shutil
 import sys
 import time
-from collections import Counter, OrderedDict
+from collections import Counter
 from concurrent.futures import ProcessPoolExecutor, as_completed
+from pathlib import Path
 
-from .catalog import INDEX_FIELDS, write_indexes
-from .chunk_processing import process_chunk
-from .separation import cache_complete, load_demucs, separate_track
-from .settings import CACHE_DIR, CHUNKS_DIR, CHUNKS_INDEX_CSV, DEFAULT_MODEL, METADATA_CSV, TRACKS_INDEX_CSV
+from .catalog import INDEX_FIELDS, processed_ready, write_indexes
+from .settings import (
+    CACHE_DIR, CHUNKS_DIR, CHUNKS_INDEX_CSV, DEFAULT_MODEL, METADATA_CSV,
+    PROCESSED_METADATA_CSV, TRACKS_INDEX_CSV, TRAIN_TRACKS_FILE,
+)
 
 
 def fmt_time(sec):
@@ -23,7 +25,9 @@ def fmt_time(sec):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Tiền xử lý dữ liệu nhạc đầy đủ.")
+    parser = argparse.ArgumentParser(description="Tiền xử lý các bài trong tập huấn luyện.")
+    parser.add_argument("--songs-file", type=Path, default=TRAIN_TRACKS_FILE,
+                        help="tệp track_id, mỗi dòng một bài")
     parser.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 1),
                         help="số tiến trình cho bước làm sạch/pitch")
     parser.add_argument("--device", default="auto", help="auto | cpu | cuda")
@@ -36,30 +40,46 @@ def main():
                         help="CHỈ ĐỂ THỬ NGHIỆM: bỏ tách giọng, dùng bản mix làm vocals")
     args = parser.parse_args()
 
-    if not CHUNKS_DIR.exists():
-        sys.exit(f"Không tìm thấy thư mục: {CHUNKS_DIR}")
-
-    tracks = OrderedDict()
-    for track_dir in sorted(p for p in CHUNKS_DIR.iterdir() if p.is_dir()):
-        files = sorted(track_dir.glob("chunk_*.wav"))
-        if files:
-            tracks[track_dir.name] = files
+    if not args.songs_file.is_file():
+        parser.error(f"Không tìm thấy danh sách bài: {args.songs_file}")
+    track_ids = [
+        line for line in map(str.strip, args.songs_file.read_text(encoding="utf-8-sig").splitlines())
+        if line and not line.startswith("#")
+    ]
+    if not track_ids or len(track_ids) != len(set(track_ids)):
+        parser.error(f"Danh sách bài trống hoặc có track_id trùng: {args.songs_file}")
     if args.limit_tracks > 0:
-        tracks = OrderedDict(list(tracks.items())[: args.limit_tracks])
-    if not tracks:
-        sys.exit("Không có chunk nào để xử lý.")
+        track_ids = track_ids[: args.limit_tracks]
+
+    with METADATA_CSV.open(newline="", encoding="utf-8-sig") as f:
+        metadata = csv.DictReader(f)
+        metadata_fields = metadata.fieldnames
+        catalog = {row["track_id"]: row for row in metadata}
+    missing = [track_id for track_id in track_ids if track_id not in catalog]
+    if missing:
+        parser.error(f"Track_id không có trong {METADATA_CSV}: {', '.join(missing)}")
+
+    if not CHUNKS_DIR.is_dir():
+        if processed_ready(track_ids):
+            print(f"Đang dùng lại dữ liệu đã xử lý của {len(track_ids)} bài.")
+            return
+        sys.exit(f"Không tìm thấy thư mục chunk nguồn: {CHUNKS_DIR}")
+
+    source_dirs = {path.name: path for path in CHUNKS_DIR.iterdir() if path.is_dir()}
+    tracks = {
+        track_id: sorted(source_dirs[track_id].glob("chunk_*.wav"))
+        for track_id in track_ids if track_id in source_dirs
+    }
+    missing = [track_id for track_id in track_ids if not tracks.get(track_id)]
+    if missing:
+        sys.exit(f"Thiếu chunk nguồn cho {len(missing)} bài: {', '.join(missing)}")
 
     n_tracks = len(tracks)
     n_chunks = sum(len(v) for v in tracks.values())
     print(f"Tìm thấy {n_tracks} bài hát, {n_chunks} chunk.")
 
-    if METADATA_CSV.exists():
-        with open(METADATA_CSV, newline="", encoding="utf-8-sig") as f:
-            meta_ids = {row.get("track_id") for row in csv.DictReader(f)}
-        missing = [t for t in tracks if t not in meta_ids]
-        if missing:
-            print(f"[Cảnh báo] {len(missing)} thư mục không khớp track_id trong "
-                  f"metadata.csv (ví dụ: {missing[:3]})")
+    from .chunk_processing import process_chunk
+    from .separation import cache_complete, load_demucs, separate_track
 
     # ===== Bước A: tách giọng hát (tuần tự) =====
     print("\n===== BƯỚC 1/2: TÁCH GIỌNG HÁT =====")
@@ -132,7 +152,8 @@ def main():
                   flush=True)
 
     # ===== Ghi danh mục =====
-    write_indexes(results, tracks, sep_mode, sep_error)
+    write_indexes(results, tracks, sep_mode, sep_error, metadata_fields,
+                  [catalog[track_id] for track_id in tracks])
 
     if not args.keep_cache and not sep_error:
         shutil.rmtree(CACHE_DIR.parent, ignore_errors=True)
@@ -147,3 +168,4 @@ def main():
               f"cache được giữ lại.")
     print(f"Danh mục chunk: {CHUNKS_INDEX_CSV}")
     print(f"Danh mục bài hát: {TRACKS_INDEX_CSV}")
+    print(f"Metadata bài hát: {PROCESSED_METADATA_CSV}")

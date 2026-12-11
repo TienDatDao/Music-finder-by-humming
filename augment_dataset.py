@@ -1,4 +1,4 @@
-"""Run this file to complete the 30-song augmentation dataset."""
+"""Run this file to complete augmentation for the selected training songs."""
 
 import os
 

@@ -19,11 +19,9 @@ REASONS = {
     "no configured rate preserves the required voiced duration": "Đổi tốc độ không giữ đủ thời lượng voiced",
 }
 
-METHODS = """# Báo cáo làm giàu dữ liệu 30 bài hát
+METHODS = """## Quy trình
 
-## Quy trình
-
-- Dùng 30 bài đầu theo thứ tự trong `data/metadata.csv`. Mỗi bài cần 500 cặp WAV và CSV pitch, gồm 167 audio (bản phối), 167 vocal (giọng tách) và 166 melody (giai điệu tổng hợp).
+- Dùng danh sách bài của lần chạy. Mỗi bài cần 500 cặp WAV và CSV pitch, gồm 167 audio (bản phối), 167 vocal (giọng tách) và 166 melody (giai điệu tổng hợp).
 - Kiểm tra tên, manifest và SHA-256 của cặp đã lưu trong `data/augmented/<track_id>/<nhóm>/`. Giữ lại các cặp đã đạt và dùng đoạn nguồn của cùng bài để bổ sung phần thiếu. Các cặp mới dùng ít nhất hai phép biến đổi khác nhau, ghi lại nguồn, thứ tự và tham số trong manifest. Tên WAV và CSV cùng số thứ tự, đầu ra không có thư mục chunk.
 - Đo lại pitch bằng pYIN trên tín hiệu WAV PCM 16-bit, rồi kiểm tra bản WAV và CSV đã ghi. Mẫu đạt khi ít nhất 80% khung voiced tham chiếu khớp trong ±50 cent, sai số trung vị tối đa 25 cent, không lệch quãng tám và có tối đa 40 khung voiced thừa. So SHA-256 trong từng nhóm để loại WAV trùng.
 - Khi ứng viên bị loại, thử tổ hợp khác và luân phiên đổi đoạn nguồn. Vòng bù dùng EQ nhẹ kết hợp giảm âm lượng cho audio/vocal hoặc dịch tông nhẹ kết hợp giảm âm lượng cho melody. Nếu vẫn thiếu, vòng cuối mở rộng lưới tham số và thử thêm tổ hợp nhẹ với cùng ngưỡng kiểm tra. Sau từng cặp đạt, lưu tiến độ để tiếp tục được khi chạy lại. Nhóm cạn lượt thử liên tiếp mà không tạo được cặp đạt sẽ được ghi số mẫu còn thiếu.
@@ -99,11 +97,12 @@ def number(value):
     return f"{value:,}".replace(",", ".")
 
 
-def write_report(root, selection, stats, errors):
+def write_report(destination, selection, stats, errors):
     checked_at = datetime.now(timezone(timedelta(hours=7))).strftime("%d-%m-%Y %H:%M (UTC+7)")
     missing = len(selection) * SONG_TARGET - stats.accepted
     completed = sum(sum(row[name] for name in QUOTAS) == SONG_TARGET for row in stats.rows.values())
     lines = [
+        f"# Báo cáo làm giàu dữ liệu {len(selection)} bài hát", "",
         METHODS.rstrip(), "", "## Thống kê", "",
         f"Cập nhật {checked_at}. Đếm trong thư mục chính theo manifest và SHA-256.",
         f"Có **{number(stats.accepted)}** WAV và **{number(stats.accepted)}** CSV hợp lệ, "
@@ -137,8 +136,8 @@ def write_report(root, selection, stats, errors):
         for issue in dict.fromkeys([*errors, *stats.issues]):
             lines.append(f"| {table_cell(issue)} |")
         lines.append("")
-    out = plain_path(root / "report.md")
-    with tempfile.TemporaryDirectory(dir=root, prefix=".report-") as temp:
+    out = plain_path(destination)
+    with tempfile.TemporaryDirectory(dir=out.parent, prefix=".report-") as temp:
         draft = Path(temp) / out.name
         draft.write_text("\n".join(lines), encoding="utf-8")
         draft.replace(out)

@@ -21,8 +21,8 @@ PILOT_COUNT = 30
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def selected_tracks(list_path, metadata_path):
-    """Resolve one exact song title or track_id per line to 30 distinct track IDs."""
+def selected_tracks(list_path, metadata_path, *, expected_count=PILOT_COUNT):
+    """Resolve one exact song title or track_id per line."""
     with metadata_path.open(newline="", encoding="utf-8-sig") as handle:
         rows = list(csv.DictReader(handle))
     ids = {row["track_id"]: row for row in rows}
@@ -44,8 +44,10 @@ def selected_tracks(list_path, metadata_path):
         if not re.fullmatch(r"[A-Za-z0-9_-]+", track):
             raise ValueError(f"Invalid track_id: {track}")
         selection[track] = ids[track]["track_name"]
-    if len(selection) != 30:
-        raise ValueError(f"Expected 30 distinct songs, received {len(selection)}")
+    if expected_count is not None and len(selection) != expected_count:
+        raise ValueError(f"Expected {expected_count} distinct songs, received {len(selection)}")
+    if not selection:
+        raise ValueError("Choose at least one song")
     return selection
 
 

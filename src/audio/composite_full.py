@@ -1,4 +1,4 @@
-"""Complete and resume the 30-song composite augmentation dataset."""
+"""Complete and resume the composite dataset for the selected training songs."""
 
 import argparse
 import hashlib
@@ -21,7 +21,6 @@ from .composite_store import ERRORS, JOB, QUOTAS, GroupStore, export_pair, plain
 from .fast_viterbi import enable_for_worker
 
 WORKERS = min(4, os.cpu_count() or 1)
-TOTAL = 30 * sum(QUOTAS.values())
 
 
 def seed_for(track, modality, request):
@@ -133,6 +132,7 @@ def fill_group(data, store, track, title, modality, rows):
 
 def run_song(data, run_dir, track, title, rows):
     parent = plain_path(data / "augmented" / track)
+    parent.mkdir(exist_ok=True)
     unexpected = {item.name for item in parent.iterdir()} - QUOTAS.keys()
     if unexpected:
         raise ValueError(f"Tệp hoặc thư mục ngoài cấu trúc yêu cầu: {', '.join(sorted(unexpected))}")
@@ -154,15 +154,18 @@ def run_song(data, run_dir, track, title, rows):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workers", type=int, choices=range(1, 13), default=WORKERS)
-    parser.add_argument("--songs-file", type=Path, default=ROOT / "configs/composite_pilot_tracks.txt")
+    parser.add_argument("--songs-file", type=Path, default=ROOT / "configs/humming_test_tracks.txt")
     parser.add_argument("--report-only", action="store_true")
     args = parser.parse_args()
     data = ROOT / "data"
-    selection = selected_tracks(args.songs_file, data / "metadata.csv")
+    selection = selected_tracks(args.songs_file, data / "metadata.csv", expected_count=None)
+    total = len(selection) * sum(QUOTAS.values())
     output = plain_path(data / "augmented")
     run_dir = plain_path(data / "augmentation_runs" / JOB)
-    if {path.name for path in output.iterdir() if path.is_dir()} != set(selection):
-        parser.error("The 30 retained track folders must match the selection")
+    output.mkdir(exist_ok=True)
+    unexpected = {path.name for path in output.iterdir() if path.is_dir()} - selection.keys()
+    if unexpected:
+        parser.error(f"Unexpected track folders in {output}: {', '.join(sorted(unexpected))}")
     run_dir.mkdir(parents=True, exist_ok=True)
     errors = []
     with exclusive_run(plain_path(run_dir / "active.lock")):
@@ -173,7 +176,7 @@ def main():
                 if track in song_rows and row["status"] == "ok" and row.get("midi_median"):
                     song_rows[track].append((key, row))
 
-            print("Bắt đầu · 30 bài · 167 audio + 167 vocal + 166 melody mỗi bài", flush=True)
+            print(f"Bắt đầu · {len(selection)} bài · 167 audio + 167 vocal + 166 melody mỗi bài", flush=True)
             started = time.monotonic()
             with ProcessPoolExecutor(
                 max_workers=args.workers, mp_context=multiprocessing.get_context("spawn"),
@@ -191,13 +194,13 @@ def main():
                         errors.append(message)
                         print(message, flush=True)
                     elapsed = (time.monotonic() - started) / 60
-                    print(f"Đã xử lý {i}/30 bài · {elapsed:.1f} phút", flush=True)
+                    print(f"Đã xử lý {i}/{len(selection)} bài · {elapsed:.1f} phút", flush=True)
 
         stats = dataset_stats(output, selection)
-        out = write_report(ROOT, selection, stats, errors)
-        complete = stats.accepted == TOTAL and not (errors or stats.issues)
+        out = write_report(run_dir / "report.md", selection, stats, errors)
+        complete = stats.accepted == total and not (errors or stats.issues)
         label = "Đủ quota" if complete else "Còn thiếu hoặc có lỗi kiểm tra"
-        print(f"{label} · {stats.accepted}/{TOTAL} cặp · loại {stats.rejected} · {out}", flush=True)
+        print(f"{label} · {stats.accepted}/{total} cặp · loại {stats.rejected} · {out}", flush=True)
     return 0 if args.report_only or complete else 1
 
 
