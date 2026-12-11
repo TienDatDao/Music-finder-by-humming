@@ -1,0 +1,36 @@
+.env
+.cache
+.venv/
+.vscode/
+__pycache__/
+.gradio/
+test_audio/
+.numba_cache/
+
+*.wav
+*.mp3
+*.flac
+*.ogg
+*.m4a
+*.aac
+*.wma
+
+# Local audio datasets and generated training files. Keep metadata/index CSVs in Git.
+/data/raw/
+/data/processed/songs/
+/data/processed/_cache/
+/data/augmented/
+/data/augmentation_runs/
+/data/splits/
+
+# Publish only the deployable model bundle, not reports or test predictions.
+/artifacts/*
+!/artifacts/qbh_pitch_combined_v2/
+/artifacts/qbh_pitch_combined_v2/*
+!/artifacts/qbh_pitch_combined_v2/best.pt
+!/artifacts/qbh_pitch_combined_v2/songs.faiss
+!/artifacts/qbh_pitch_combined_v2/references.csv
+!/artifacts/qbh_pitch_combined_v2/reference_tensors.npy
+!/artifacts/qbh_pitch_combined_v2/metadata.csv
+!/artifacts/qbh_pitch_combined_v2/index_manifest.json
+

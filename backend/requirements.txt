@@ -1,0 +1,10 @@
+torch
+numpy
+pandas
+librosa
+soundfile
+faiss-cpu
+fastapi
+uvicorn
+python-multipart
+demucs
